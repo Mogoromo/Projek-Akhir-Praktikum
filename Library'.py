@@ -1,81 +1,297 @@
-import os, shelve, tkinter as tk
-from datetime import datetime as dt, timedelta as td
-from tkinter import messagebox as mb
+import os
+import shelve
+import tkinter as tk
+from datetime import datetime, timedelta
+from tkinter import messagebox
 import pandas as pd
 
-B = os.path.dirname(os.path.abspath(__file__))
-XL, DB = os.path.join(B, "EsemkaLibrary_Data.xlsx"), os.path.join(B, "esemka_library.data")
-ft = lambda v: "-" if pd.isna(v) or not str(v).strip() else pd.to_datetime(v).strftime("%Y-%m-%d")
+# Lokasi file (otomatis mengikuti folder script ini)
+folder = os.path.dirname(os.path.abspath(__file__))
+file_excel = os.path.join(folder, "EsemkaLibrary_Data.xlsx")
+file_shelve = os.path.join(folder, "esemka_library.data")
 
-def load():
-    with shelve.open(DB) as f:
-        f["m"] = [{"id": int(r.id), "name": str(r.name), "email": str(r.email)} for r in pd.read_excel(XL, "Members").itertuples() if pd.isna(r.deleted_at)]
-        f["b"] = [{"id": int(r.id), "title": str(r.title), "author": str(r.author), "genres": str(r.genres), "stock": int(r.stock)} for r in pd.read_excel(XL, "Books").itertuples()]
-        f["p"] = [{"id": int(r.id), "mid": int(r.member_id), "bid": int(r.book_id), "bd": ft(r.borrow_date), "rd": ft(r.return_date), "fine": 0 if pd.isna(r.fine) else int(r.fine), "del": 0} for r in pd.read_excel(XL, "Borrowings").itertuples()]
+# Fungsi lambda untuk merapikan tanggal (Modul 8)
+rapi_tgl = lambda val: "-" if pd.isna(val) or not str(val).strip() else pd.to_datetime(val).strftime("%Y-%m-%d")
 
-def db(save=None):
-    if not any(os.path.exists(DB + e) for e in ("", ".db", ".dat", ".dir")): load()
-    with shelve.open(DB) as f:
-        if save: f.update(save)
-        return dict(f)
 
-def pinjam_win(m):
-    d, w, q = db(), tk.Toplevel(root), tk.StringVar()
-    w.title(f"Pinjam - {m['name']}"); w.geometry("760x360")
-    bar, body = tk.Frame(w), tk.Frame(w); bar.pack(fill="x", padx=8, pady=8); body.pack(fill="both", expand=1, padx=8)
-    tk.Entry(bar, textvariable=q, width=28).pack(side="left", padx=4)
-    def ambil(bid):
-        bk = next(x for x in d["b"] if x["id"] == bid); bk["stock"] -= 1
-        d["p"].append({"id": max([x["id"] for x in d["p"]], default=0) + 1, "mid": m["id"], "bid": bid, "bd": f"{dt.now():%Y-%m-%d}", "rd": "-", "fine": 0, "del": 0})
-        db(d); mb.showinfo("OK", f"Pinjam '{bk['title']}' berhasil!", parent=w); w.destroy(); refresh()
-    def show():
-        [c.destroy() for c in body.winfo_children()]
-        for b in [x for x in d["b"] if q.get().lower() in x["title"].lower()]:
-            bg = "#FFCDD2" if b["stock"] < 1 else "#FFF"
-            r = tk.Frame(body, bg=bg, bd=1, relief="solid"); r.pack(fill="x", pady=1)
-            tk.Label(r, text=f"{b['title']} | {b['genres']} | {b['author']} | Stok: {b['stock']}", bg=bg, anchor="w").pack(side="left", fill="x", expand=1, padx=4)
-            tk.Button(r, text="Borrow" if b["stock"] else "Habis", state="normal" if b["stock"] else "disabled", command=lambda i=b["id"]: ambil(i)).pack(side="right", padx=2)
-    tk.Button(bar, text="Search", command=show).pack(side="left"); show()
+# --- 1. BACA EXCEL & SIMPAN KE SHELVE (Modul 9) ---
+def muat_excel():
+    shelve_file = shelve.open(file_shelve)
 
-root, cur = tk.Tk(), [None]; root.title("EsemkaLibrary"); root.geometry("860x440")
-top, tbl, bot = tk.Frame(root), tk.Frame(root, bg="#FFF", bd=1, relief="solid"), tk.Frame(root)
-top.pack(fill="x", padx=12, pady=8); tbl.pack(fill="both", expand=1, padx=12); bot.pack(fill="x", padx=12, pady=8)
-ent, info, jam = tk.Entry(top, width=26), tk.Label(top, text="Cari member...", fg="#555"), tk.Label(bot, font=("Segoe UI", 9, "bold"))
-btn = tk.Button(bot, text="New Borrowing", state="disabled", command=lambda: pinjam_win(cur[0]))
+    df_m = pd.read_excel(file_excel, "Members")
+    df_b = pd.read_excel(file_excel, "Books")
+    df_p = pd.read_excel(file_excel, "Borrowings")
+
+    list_member = []
+    for r in df_m.itertuples():
+        if pd.isna(r.deleted_at):
+            list_member.append({
+                "id": int(r.id),
+                "name": str(r.name),
+                "email": str(r.email)
+            })
+
+    list_buku = []
+    for r in df_b.itertuples():
+        list_buku.append({
+            "id": int(r.id),
+            "title": str(r.title),
+            "author": str(r.author),
+            "genres": str(r.genres),
+            "stock": int(r.stock)
+        })
+
+    list_pinjam = []
+    for r in df_p.itertuples():
+        denda = 0 if pd.isna(r.fine) else int(r.fine)
+        list_pinjam.append({
+            "id": int(r.id),
+            "mid": int(r.member_id),
+            "bid": int(r.book_id),
+            "bd": rapi_tgl(r.borrow_date),
+            "rd": rapi_tgl(r.return_date),
+            "fine": denda,
+            "del": 0
+        })
+
+    shelve_file["m"] = list_member
+    shelve_file["b"] = list_buku
+    shelve_file["p"] = list_pinjam
+    shelve_file.close()
+
+
+def akses_db(data_baru=None):
+    # Jika file shelve belum ada, buat dari Excel dulu
+    ada = False
+    for ext in ("", ".db", ".dat", ".dir"):
+        if os.path.exists(file_shelve + ext):
+            ada = True
+    if not ada:
+        muat_excel()
+
+    shelve_file = shelve.open(file_shelve)
+    if data_baru is not None:
+        shelve_file["m"] = data_baru["m"]
+        shelve_file["b"] = data_baru["b"]
+        shelve_file["p"] = data_baru["p"]
+
+    hasil = {
+        "m": shelve_file.get("m", []),
+        "b": shelve_file.get("b", []),
+        "p": shelve_file.get("p", [])
+    }
+    shelve_file.close()
+    return hasil
+
+
+# --- 2. JENDELA PINJAM BUKU ---
+def buka_pinjam(member):
+    data = akses_db()
+    win = tk.Toplevel(root)
+    win.title("Pinjam - " + member["name"])
+    win.geometry("760x360")
+
+    bar = tk.Frame(win)
+    bar.pack(fill="x", padx=8, pady=8)
+
+    body = tk.Frame(win)
+    body.pack(fill="both", expand=1, padx=8)
+
+    cari_var = tk.StringVar()
+    tk.Entry(bar, textvariable=cari_var, width=28).pack(side="left", padx=4)
+
+    def ambil_buku(book_id):
+        for buku in data["b"]:
+            if buku["id"] == book_id:
+                buku["stock"] = buku["stock"] - 1
+                id_baru = max([x["id"] for x in data["p"]], default=0) + 1
+                tgl_hari_ini = datetime.now().strftime("%Y-%m-%d")
+                data["p"].append({
+                    "id": id_baru,
+                    "mid": member["id"],
+                    "bid": book_id,
+                    "bd": tgl_hari_ini,
+                    "rd": "-",
+                    "fine": 0,
+                    "del": 0
+                })
+                akses_db(data)
+                messagebox.showinfo("OK", f"Pinjam '{buku['title']}' berhasil!", parent=win)
+                win.destroy()
+                refresh()
+                break
+
+    def tampil_buku():
+        for widget in body.winfo_children():
+            widget.destroy()
+
+        kata = cari_var.get().lower()
+        for buku in data["b"]:
+            if kata in buku["title"].lower():
+                if buku["stock"] < 1:
+                    warna = "#FFCDD2"
+                    teks_tombol = "Habis"
+                    status_tombol = "disabled"
+                else:
+                    warna = "#FFFFFF"
+                    teks_tombol = "Borrow"
+                    status_tombol = "normal"
+
+                baris = tk.Frame(body, bg=warna, bd=1, relief="solid")
+                baris.pack(fill="x", pady=1)
+
+                info_buku = f"{buku['title']} | {buku['genres']} | {buku['author']} | Stok: {buku['stock']}"
+                tk.Label(baris, text=info_buku, bg=warna, anchor="w").pack(side="left", fill="x", expand=1, padx=4)
+                tk.Button(
+                    baris,
+                    text=teks_tombol,
+                    state=status_tombol,
+                    command=lambda i=buku["id"]: ambil_buku(i)
+                ).pack(side="right", padx=2)
+
+    tk.Button(bar, text="Search", command=tampil_buku).pack(side="left")
+    tampil_buku()
+
+
+# --- 3. TAMPILAN UTAMA ---
+root = tk.Tk()
+root.title("EsemkaLibrary")
+root.geometry("860x440")
+
+member_aktif = [None]
+
+top = tk.Frame(root)
+top.pack(fill="x", padx=12, pady=8)
+
+tbl = tk.Frame(root, bg="#FFFFFF", bd=1, relief="solid")
+tbl.pack(fill="both", expand=1, padx=12)
+
+bot = tk.Frame(root)
+bot.pack(fill="x", padx=12, pady=8)
+
+ent = tk.Entry(top, width=26)
+info = tk.Label(top, text="Cari member...", fg="#555")
+jam = tk.Label(bot, font=("Segoe UI", 9, "bold"))
+btn_new = tk.Button(bot, text="New Borrowing", state="disabled", command=lambda: buka_pinjam(member_aktif[0]))
+
 
 def refresh():
-    [c.destroy() for c in tbl.winfo_children()]
-    if not cur[0]: return btn.config(state="disabled")
-    d, m = db(), cur[0]; bm = {b["id"]: b["title"] for b in d["b"]}
-    rows = [r for r in d["p"] if r["mid"] == m["id"] and not r["del"]]
-    akt = sum(r["rd"] == "-" for r in rows); btn.config(state="normal" if akt < 3 else "disabled")
-    info.config(text=f"{m['name']} ({akt}/3 buku)", fg="green")
-    for r in rows:
-        due = dt.strptime(r["bd"], "%Y-%m-%d") + td(days=7)
-        telat = max(0, ((dt.now() if r["rd"] == "-" else dt.strptime(r["rd"], "%Y-%m-%d")).date() - due.date()).days)
-        denda = r["fine"] if r["rd"] != "-" else telat * 2000
-        bg = "#FFCDD2" if r["rd"] == "-" and telat else ("#FFF9C4" if r["rd"] == "-" and due.date() == dt.now().date() else "#FFF")
-        f = tk.Frame(tbl, bg=bg, bd=1, relief="solid"); f.pack(fill="x", pady=1)
-        tk.Label(f, text=f"{bm.get(r['bid'], '-')} | {r['bd']} → {due:%Y-%m-%d} | Kembali: {r['rd']} | Telat: {telat}h | Rp {denda:,}", bg=bg, anchor="w").pack(side="left", fill="x", expand=1, padx=4)
-        def act(rid, arc=0):
-            nd = db(); x = next(i for i in nd["p"] if i["id"] == rid)
-            if arc: x["del"] = 1
-            else:
-                x["rd"] = f"{dt.now():%Y-%m-%d}"
-                x["fine"] = max(0, (dt.now().date() - (dt.strptime(x["bd"], "%Y-%m-%d") + td(days=7)).date()).days) * 2000
-                next(b for b in nd["b"] if b["id"] == x["bid"])["stock"] += 1
-                mb.showinfo("Kembali", f"Denda: Rp {x['fine']:,}")
-            db(nd); refresh()
-        tk.Button(f, text="Archive", command=lambda i=r["id"]: act(i, 1)).pack(side="right", padx=2)
-        if r["rd"] == "-": tk.Button(f, text="Return", command=lambda i=r["id"]: act(i)).pack(side="right", padx=2)
+    for widget in tbl.winfo_children():
+        widget.destroy()
+
+    if member_aktif[0] is None:
+        btn_new.config(state="disabled")
+        return
+
+    data = akses_db()
+    m = member_aktif[0]
+    peta_buku = {}
+    for b in data["b"]:
+        peta_buku[b["id"]] = b["title"]
+
+    baris_pinjam = []
+    jumlah_aktif = 0
+    for r in data["p"]:
+        if r["mid"] == m["id"] and r["del"] == 0:
+            baris_pinjam.append(r)
+            if r["rd"] == "-":
+                jumlah_aktif = jumlah_aktif + 1
+
+    if jumlah_aktif < 3:
+        btn_new.config(state="normal")
+    else:
+        btn_new.config(state="disabled")
+
+    info.config(text=f"{m['name']} ({jumlah_aktif}/3 buku)", fg="green")
+
+    for r in baris_pinjam:
+        tgl_pinjam = datetime.strptime(r["bd"], "%Y-%m-%d")
+        jatuh_tempo = tgl_pinjam + timedelta(days=7)
+
+        if r["rd"] == "-":
+            tgl_acuan = datetime.now()
+        else:
+            tgl_acuan = datetime.strptime(r["rd"], "%Y-%m-%d")
+
+        selisih = (tgl_acuan.date() - jatuh_tempo.date()).days
+        telat = max(0, selisih)
+
+        if r["rd"] != "-":
+            denda = r["fine"]
+        else:
+            denda = telat * 2000
+
+        if r["rd"] == "-" and telat > 0:
+            warna = "#FFCDD2"
+        elif r["rd"] == "-" and jatuh_tempo.date() == datetime.now().date():
+            warna = "#FFF9C4"
+        else:
+            warna = "#FFFFFF"
+
+        f = tk.Frame(tbl, bg=warna, bd=1, relief="solid")
+        f.pack(fill="x", pady=1)
+
+        judul = peta_buku.get(r["bid"], "-")
+        teks = f"{judul} | {r['bd']} -> {jatuh_tempo:%Y-%m-%d} | Kembali: {r['rd']} | Telat: {telat}h | Rp {denda:,}"
+        tk.Label(f, text=teks, bg=warna, anchor="w").pack(side="left", fill="x", expand=1, padx=4)
+
+        def aksi(rid, arsip=0):
+            nd = akses_db()
+            for x in nd["p"]:
+                if x["id"] == rid:
+                    if arsip == 1:
+                        x["del"] = 1
+                    else:
+                        x["rd"] = datetime.now().strftime("%Y-%m-%d")
+                        jt = datetime.strptime(x["bd"], "%Y-%m-%d") + timedelta(days=7)
+                        hari_telat = max(0, (datetime.now().date() - jt.date()).days)
+                        x["fine"] = hari_telat * 2000
+                        for b in nd["b"]:
+                            if b["id"] == x["bid"]:
+                                b["stock"] = b["stock"] + 1
+                        messagebox.showinfo("Kembali", f"Denda: Rp {x['fine']:,}")
+                    break
+            akses_db(nd)
+            refresh()
+
+        tk.Button(f, text="Archive", command=lambda i=r["id"]: aksi(i, 1)).pack(side="right", padx=2)
+        if r["rd"] == "-":
+            tk.Button(f, text="Return", command=lambda i=r["id"]: aksi(i, 0)).pack(side="right", padx=2)
+
 
 def cari():
     q = ent.get().strip().lower()
-    cur[0] = next((m for m in db()["m"] if q and (q in m["name"].lower() or q in m["email"].lower())), None)
-    if not cur[0]: info.config(text="Tidak ditemukan", fg="red")
+    data = akses_db()
+    ketemu = None
+    for m in data["m"]:
+        if q != "" and (q in m["name"].lower() or q in m["email"].lower()):
+            ketemu = m
+            break
+    member_aktif[0] = ketemu
+    if ketemu is None:
+        info.config(text="Tidak ditemukan", fg="red")
     refresh()
 
-tick = lambda: (jam.config(text=f"{dt.now():%A, %d %B %Y %H:%M:%S}"), root.after(1000, tick))
-tk.Label(top, text="Member:").pack(side="left"); ent.pack(side="left", padx=4); tk.Button(top, text="Search", command=cari).pack(side="left"); info.pack(side="left", padx=8)
-btn.pack(side="left"); tk.Button(bot, text="Reload Excel", command=lambda: [load(), refresh()]).pack(side="left", padx=6); jam.pack(side="right")
-ent.bind("<Return>", lambda e: cari()); tick(); root.mainloop()
+
+def update_jam():
+    jam.config(text=datetime.now().strftime("%A, %d %B %Y %H:%M:%S"))
+    root.after(1000, update_jam)
+
+
+def reload_data():
+    muat_excel()
+    refresh()
+
+
+tk.Label(top, text="Member:").pack(side="left")
+ent.pack(side="left", padx=4)
+tk.Button(top, text="Search", command=cari).pack(side="left")
+info.pack(side="left", padx=8)
+
+btn_new.pack(side="left")
+tk.Button(bot, text="Reload Excel", command=reload_data).pack(side="left", padx=6)
+jam.pack(side="right")
+
+ent.bind("<Return>", lambda e: cari())
+update_jam()
+root.mainloop()

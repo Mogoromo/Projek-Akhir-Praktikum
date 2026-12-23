@@ -22,7 +22,7 @@ def db(save=None):
 def pinjam_win(m):
     d, w, q = db(), tk.Toplevel(root), tk.StringVar()
     w.title(f"Pinjam - {m['name']}"); w.geometry("760x360")
-    bar, body = tk.Frame(w), tk.Frame(w); bar.pack(fill="x", p=8); body.pack(fill="both", expand=1, padx=8)
+    bar, body = tk.Frame(w), tk.Frame(w); bar.pack(fill="x", padx=8, pady=8); body.pack(fill="both", expand=1, padx=8)
     tk.Entry(bar, textvariable=q, width=28).pack(side="left", padx=4)
     def ambil(bid):
         bk = next(x for x in d["b"] if x["id"] == bid); bk["stock"] -= 1

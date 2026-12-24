@@ -84,7 +84,7 @@ def akses_db(data_baru=None):
     return hasil
 
 
-# --- 2. JENDELA PINJAM BUKU ---
+# --- 2. JENDELA PINJAM BUKU (DENGAN SCROLLBAR) ---
 def buka_pinjam(member):
     data = akses_db()
     win = tk.Toplevel(root)
@@ -94,8 +94,37 @@ def buka_pinjam(member):
     bar = tk.Frame(win)
     bar.pack(fill="x", padx=8, pady=8)
 
-    body = tk.Frame(win)
-    body.pack(fill="both", expand=1, padx=8)
+    # Wadah untuk Canvas + Scrollbar
+    wadah = tk.Frame(win)
+    wadah.pack(fill="both", expand=1, padx=8, pady=(0, 8))
+
+    canvas = tk.Canvas(wadah, highlightthickness=0)
+    scrollbar = tk.Scrollbar(wadah, orient="vertical", command=canvas.yview)
+    body = tk.Frame(canvas)
+
+    # Agar area scroll otomatis menyesuaikan isi daftar buku
+    body.bind(
+        "<Configure>",
+        lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+    )
+
+    canvas_window = canvas.create_window((0, 0), window=body, anchor="nw")
+    # Agar lebar baris buku selalu penuh mengikuti lebar jendela
+    canvas.bind(
+        "<Configure>",
+        lambda e: canvas.itemconfig(canvas_window, width=e.width)
+    )
+
+    canvas.configure(yscrollcommand=scrollbar.set)
+    canvas.pack(side="left", fill="both", expand=1)
+    scrollbar.pack(side="right", fill="y")
+
+    # Dukungan scroll pakai roda mouse
+    def scroll_mouse(event):
+        canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", scroll_mouse))
+    canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
 
     cari_var = tk.StringVar()
     tk.Entry(bar, textvariable=cari_var, width=28).pack(side="left", padx=4)
@@ -117,6 +146,7 @@ def buka_pinjam(member):
                 })
                 akses_db(data)
                 messagebox.showinfo("OK", f"Pinjam '{buku['title']}' berhasil!", parent=win)
+                canvas.unbind_all("<MouseWheel>")
                 win.destroy()
                 refresh()
                 break
@@ -149,7 +179,10 @@ def buka_pinjam(member):
                     command=lambda i=buku["id"]: ambil_buku(i)
                 ).pack(side="right", padx=2)
 
+        canvas.yview_moveto(0)
+
     tk.Button(bar, text="Search", command=tampil_buku).pack(side="left")
+    win.protocol("WM_DELETE_WINDOW", lambda: (canvas.unbind_all("<MouseWheel>"), win.destroy()))
     tampil_buku()
 
 
